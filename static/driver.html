@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Кабинет водителя</title>
+    <style>
+        body { font-family: sans-serif; max-width: 700px; margin: 30px auto; padding: 0 15px; }
+        .header { display: flex; justify-content: space-between; align-items: center; }
+        .card { border: 1px solid #ddd; padding: 15px; border-radius: 8px; margin-bottom: 15px; }
+        .assigned { border: 2px solid #28a745; background: #f3fff5; }
+        input, button { padding: 6px; margin: 4px; }
+        button { cursor: pointer; }
+        .btn-primary { background: #007bff; color: white; border: none; border-radius: 4px; }
+        .btn-success { background: #28a745; color: white; border: none; border-radius: 4px; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h2>Водитель: <span id="username"></span></h2>
+        <button onclick="logout()">Выйти</button>
+    </div>
+
+    <div id="notifications" style="color: #0056b3; font-weight: bold; margin-bottom: 10px;"></div>
+
+    <h3>Доступные и активные заказы</h3>
+    <div id="orders-list"></div>
+
+    <script>
+        const token = localStorage.getItem('token');
+        if (!token) window.location.href = '/';
+        const currentUsername = localStorage.getItem('username');
+        document.getElementById('username').textContent = currentUsername;
+
+        function logout() {
+            localStorage.clear();
+            window.location.href = '/';
+        }
+
+        async function apiFetch(url, options = {}) {
+            options.headers = { ...options.headers, 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+            const res = await fetch(url, options);
+            if (res.status === 401) {
+                logout();
+                return null;
+            }
+            return res;
+        }
+
+        async function loadOrders() {
+            const res = await apiFetch('/api/orders');
+            if (!res) return;
+            const orders = await res.json();
+            const container = document.getElementById('orders-list');
+            container.innerHTML = '';
+
+            orders.forEach(order => {
+                const div = document.createElement('div');
+                const isMyAssigned = order.status === 'assigned' && order.driver_username === currentUsername;
+                div.className = isMyAssigned ? 'card assigned' : 'card';
+
+                const myOffer = order.offers.find(o => o.driver_username === currentUsername);
+                let actionHtml = '';
+
+                if (order.status === 'open') {
+                    if (myOffer) {
+                        actionHtml = `<p style="color: green;">Вы откликнулись: ${myOffer.price} ₽, подача ${myOffer.eta_minutes} мин</p>`;
+                    } else {
+                        actionHtml = `
+                            <div>
+                                <input type="number" id="price-${order.id}" placeholder="Ваша цена" value="${order.price}">
+                                <input type="number" id="eta-${order.id}" placeholder="Подача (мин)" value="5">
+                                <button class="btn-primary" onclick="sendOffer(${order.id})">Откликнуться</button>
+                            </div>
+                        `;
+                    }
+                } else if (isMyAssigned) {
+                    actionHtml = `<button class="btn-success" onclick="completeOrder(${order.id})">Завершить поездку</button>`;
+                }
+
+                div.innerHTML = `
+                    <div><b>Заказ #${order.id}</b> [${order.status.toUpperCase()}] (Пассажир: ${order.passenger_username})</div>
+                    <div>Маршрут: ${order.origin} → ${order.destination} | Предложенная цена: ${order.price} ₽</div>
+                    ${actionHtml}
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        async function sendOffer(orderId) {
+            const price = parseInt(document.getElementById(`price-${orderId}`).value);
+            const eta_minutes = parseInt(document.getElementById(`eta-${orderId}`).value);
+            const res = await apiFetch(`/api/orders/${orderId}/offers`, {
+                method: 'POST',
+                body: JSON.stringify({ price, eta_minutes })
+            });
+            if (res) {
+                if (!res.ok) {
+                    const err = await res.json();
+                    alert(err.detail);
+                }
+                loadOrders();
+            }
+        }
+
+        async function completeOrder(orderId) {
+            const res = await apiFetch(`/api/orders/${orderId}/complete`, { method: 'POST' });
+            if (res && res.ok) {
+                document.getElementById('notifications').textContent = `Поездка #${orderId} завершена!`;
+                loadOrders();
+            }
+        }
+
+        const evtSource = new EventSource(`/api/sse?token=${token}`);
+        evtSource.onmessage = (event) => {
+            const msg = JSON.parse(event.data);
+            const notifEl = document.getElementById('notifications');
+            if (msg.event === 'new_order') {
+                notifEl.textContent = `Появился новый заказ #${msg.data.id}!`;
+                loadOrders();
+            } else if (msg.event === 'offer_accepted') {
+                notifEl.textContent = `Пассажир выбрал вас на заказ #${msg.data.id}!`;
+                loadOrders();
+            } else if (msg.event === 'order_closed') {
+                notifEl.textContent = `Заказ #${msg.data.order_id} закрыт или занят другим водителем.`;
+                loadOrders();
+            }
+        };
+        evtSource.onerror = () => apiFetch('/api/me');
+
+        loadOrders();
+    </script>
+</body>
+</html>

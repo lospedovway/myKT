@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Сервис заказа поездок — Вход и Регистрация</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            max-width: 400px;
+            margin: 50px auto;
+            padding: 0 15px;
+            background-color: #f4f6f8;
+            color: #333;
+        }
+        h2 {
+            text-align: center;
+            margin-bottom: 24px;
+        }
+        .card {
+            background: #fff;
+            border: 1px solid #ddd;
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+        }
+        h3 {
+            margin-top: 0;
+            margin-bottom: 15px;
+        }
+        input, select, button {
+            width: 100%;
+            padding: 10px;
+            margin: 8px 0;
+            box-sizing: border-box;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+            font-size: 14px;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 12px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        .msg {
+            font-size: 14px;
+            margin-top: 8px;
+            min-height: 18px;
+        }
+        .error {
+            color: #dc3545;
+        }
+        .success {
+            color: #28a745;
+        }
+    </style>
+</head>
+<body>
+    <h2>Сервис заказа поездок</h2>
+
+    <div class="card">
+        <h3>Вход</h3>
+        <input type="text" id="login-username" placeholder="Логин" required>
+        <input type="password" id="login-password" placeholder="Пароль" required>
+        <button onclick="login()">Войти</button>
+        <div id="login-msg" class="msg error"></div>
+    </div>
+
+    <div class="card">
+        <h3>Регистрация</h3>
+        <input type="text" id="reg-username" placeholder="Придумайте логин" required>
+        <input type="password" id="reg-password" placeholder="Придумайте пароль" required>
+        <select id="reg-role">
+            <option value="passenger">Я пассажир</option>
+            <option value="driver">Я водитель</option>
+        </select>
+        <button onclick="register()">Зарегистрироваться</button>
+        <div id="reg-msg" class="msg"></div>
+    </div>
+
+    <script>
+        const existingToken = localStorage.getItem('token');
+        const existingRole = localStorage.getItem('role');
+        if (existingToken && existingRole) {
+            window.location.href = existingRole === 'passenger' ? '/static/passenger.html' : '/static/driver.html';
+        }
+
+        async function login() {
+            const username = document.getElementById('login-username').value.trim();
+            const password = document.getElementById('login-password').value;
+            const msgEl = document.getElementById('login-msg');
+            msgEl.textContent = '';
+
+            if (!username || !password) {
+                msgEl.textContent = 'Введите логин и пароль';
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                const data = await res.json();
+
+                if (!res.ok) {
+                    msgEl.textContent = data.detail || 'Ошибка входа';
+                    return;
+                }
+
+                localStorage.setItem('token', data.access_token);
+                localStorage.setItem('role', data.role);
+                localStorage.setItem('username', data.username);
+
+                window.location.href = data.role === 'passenger' ? '/static/passenger.html' : '/static/driver.html';
+            } catch (err) {
+                msgEl.textContent = 'Ошибка соединения с сервером';
+            }
+        }
+
+        async function register() {
+            const username = document.getElementById('reg-username').value.trim();
+            const password = document.getElementById('reg-password').value;
+            const role = document.getElementById('reg-role').value;
+            const msgEl = document.getElementById('reg-msg');
+            msgEl.textContent = '';
+
+            if (!username || !password) {
+                msgEl.className = 'msg error';
+                msgEl.textContent = 'Заполните все поля';
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password, role })
+                });
+                const data = await res.json();
+
+                if (!res.ok) {
+                    msgEl.className = 'msg error';
+                    msgEl.textContent = Array.isArray(data.detail) ? 'Проверьте корректность данных' : (data.detail || 'Ошибка регистрации');
+                } else {
+                    msgEl.className = 'msg success';
+                    msgEl.textContent = 'Регистрация успешна! Теперь войдите в форму выше.';
+                    document.getElementById('login-username').value = username;
+                    document.getElementById('reg-username').value = '';
+                    document.getElementById('reg-password').value = '';
+                }
+            } catch (err) {
+                msgEl.className = 'msg error';
+                msgEl.textContent = 'Ошибка соединения с сервером';
+            }
+        }
+    </script>
+</body>
+</html>

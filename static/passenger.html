@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Кабинет пассажира</title>
+    <style>
+        body { font-family: sans-serif; max-width: 700px; margin: 30px auto; padding: 0 15px; }
+        .header { display: flex; justify-content: space-between; align-items: center; }
+        .card { border: 1px solid #ddd; padding: 15px; border-radius: 8px; margin-bottom: 15px; }
+        .offer { background: #f9f9f9; padding: 10px; margin-top: 8px; border-left: 3px solid #28a745; display: flex; justify-content: space-between; align-items: center; }
+        input, button { padding: 8px; margin: 5px 0; }
+        button { cursor: pointer; }
+        .btn-danger { background: #dc3545; color: white; border: none; border-radius: 4px; }
+        .btn-success { background: #28a745; color: white; border: none; border-radius: 4px; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h2>Пассажир: <span id="username"></span></h2>
+        <button onclick="logout()">Выйти</button>
+    </div>
+
+    <div class="card">
+        <h3>Новый заказ</h3>
+        <input type="text" id="origin" placeholder="Откуда">
+        <input type="text" id="destination" placeholder="Куда">
+        <input type="number" id="price" placeholder="Ваша цена (руб)">
+        <button onclick="createOrder()">Заказать</button>
+    </div>
+
+    <h3>Мои заказы</h3>
+    <div id="orders-list"></div>
+
+    <script>
+        const token = localStorage.getItem('token');
+        if (!token) window.location.href = '/';
+        document.getElementById('username').textContent = localStorage.getItem('username');
+
+        function logout() {
+            localStorage.clear();
+            window.location.href = '/';
+        }
+
+        async function apiFetch(url, options = {}) {
+            options.headers = { ...options.headers, 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+            const res = await fetch(url, options);
+            if (res.status === 401) {
+                logout();
+                return null;
+            }
+            return res;
+        }
+
+        async function loadOrders() {
+            const res = await apiFetch('/api/orders');
+            if (!res) return;
+            const orders = await res.json();
+            const container = document.getElementById('orders-list');
+            container.innerHTML = '';
+
+            orders.forEach(order => {
+                const div = document.createElement('div');
+                div.className = 'card';
+                let offersHtml = '';
+
+                if (order.status === 'open') {
+                    offersHtml = order.offers.map(o => `
+                        <div class="offer">
+                            <span>Водитель <b>${o.driver_username}</b> — ${o.price} ₽ (подача ${o.eta_minutes} мин)</span>
+                            <button class="btn-success" onclick="acceptOffer(${order.id}, ${o.id})">Выбрать</button>
+                        </div>
+                    `).join('') || '<p><i>Ожидание откликов водителей...</i></p>';
+                } else if (order.driver_username) {
+                    offersHtml = `<p><b>Назначен водитель:</b> ${order.driver_username}</p>`;
+                }
+
+                const cancelBtn = order.status === 'open' 
+                    ? `<button class="btn-danger" onclick="cancelOrder(${order.id})">Отменить заказ</button>` 
+                    : '';
+
+                div.innerHTML = `
+                    <div><b>Заказ #${order.id}</b> [${order.status.toUpperCase()}]</div>
+                    <div>Маршрут: ${order.origin} → ${order.destination} | Начальная цена: ${order.price} ₽</div>
+                    ${offersHtml}
+                    <div style="margin-top: 10px;">${cancelBtn}</div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        async function createOrder() {
+            const origin = document.getElementById('origin').value;
+            const destination = document.getElementById('destination').value;
+            const price = parseInt(document.getElementById('price').value);
+            const res = await apiFetch('/api/orders', {
+                method: 'POST',
+                body: JSON.stringify({ origin, destination, price })
+            });
+            if (res && res.ok) {
+                document.getElementById('origin').value = '';
+                document.getElementById('destination').value = '';
+                document.getElementById('price').value = '';
+                loadOrders();
+            }
+        }
+
+        async function acceptOffer(orderId, offerId) {
+            const res = await apiFetch(`/api/orders/${orderId}/offers/${offerId}/accept`, { method: 'POST' });
+            if (res && res.ok) loadOrders();
+        }
+
+        async function cancelOrder(orderId) {
+            const res = await apiFetch(`/api/orders/${orderId}/cancel`, { method: 'POST' });
+            if (res && res.ok) loadOrders();
+        }
+
+        const evtSource = new EventSource(`/api/sse?token=${token}`);
+        evtSource.onmessage = (event) => {
+            const msg = JSON.parse(event.data);
+            if (msg.event === 'new_offer' || msg.event === 'order_completed') {
+                loadOrders();
+            }
+        };
+        evtSource.onerror = () => {
+            apiFetch('/api/me');
+        };
+
+        loadOrders();
+    </script>
+</body>
+</html>
